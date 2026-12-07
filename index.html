@@ -1,105 +1,66 @@
-
-   <!doctype html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Duckcraft Raycast Underground</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duckcraft 3D</title>
 <style>
-  html,body {margin:0;height:100%;background:#000;}
-  canvas {display:block;width:100vw;height:100vh;}
+:root{color-scheme:dark;font:16px system-ui,sans-serif}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#fff}canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated}.panel{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,#102a24dd,#102238eF);z-index:3}.card{width:min(540px,92vw);padding:30px;border:1px solid #ffffff32;border-radius:20px;background:#10201fee;box-shadow:0 24px 80px #0008}.card h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1;margin:0 0 8px;color:#a8f07b}.card p{color:#c3d4d0;line-height:1.55}.row{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}.card button,.card input{font:inherit;border:1px solid #ffffff35;border-radius:10px;padding:12px 15px;background:#203b35;color:white}.card button{cursor:pointer;flex:1;font-weight:700}.card button:hover{background:#35624b}.card button.primary{background:#61a948;color:#10200c;border:0}.card label{display:block;color:#b8c8c2;font-size:.9rem;margin-top:12px}.card input{width:100%;margin-top:5px}.help{font-size:.85rem;color:#91aaa2!important}.hidden{display:none!important}#hud{position:fixed;inset:0;pointer-events:none;z-index:2;text-shadow:1px 2px 3px #000}#stats{position:absolute;top:14px;left:14px;background:#101820bb;padding:10px 14px;border-radius:10px;line-height:1.8}#hint{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#101820bb;padding:9px 14px;border-radius:9px;font-size:.9rem}#crosshair{position:absolute;left:50%;top:50%;font-size:22px;transform:translate(-50%,-55%);color:white}#toast{position:absolute;top:18%;left:50%;transform:translateX(-50%);font-weight:bold;background:#101820cc;padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s}.bar{display:inline-block;width:110px;height:10px;background:#333;border-radius:9px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:#65d268}#inventory{position:absolute;bottom:62px;left:50%;transform:translateX(-50%);background:#101820bb;border:1px solid #ffffff55;border-radius:8px;padding:7px 12px}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="hud" class="hidden"><div id="stats"></div><div id="crosshair">+</div><div id="toast"></div><div id="inventory"></div><div id="hint">WASD move · ← → turn · Space jump · Click break · Right-click place · E eat · Esc menu</div></div>
+<div id="menu" class="panel"><div class="card"><h1>🦆 Duckcraft</h1><p>Explore a freshly generated block world. Choose how you want to play.</p><label for="seed">World seed (leave blank for a random world)</label><input id="seed" placeholder="e.g. duckcraft42" maxlength="32"><div class="row"><button class="primary" data-mode="survival">▶ Survival</button><button data-mode="creative">✦ Creative</button></div><p class="help">Survival: watch your health and hunger, gather blocks, and keep an eye out for slimes.<br>Creative: fly, build freely, and explore without limits.</p><p class="help">Controls: WASD move · ← → turn · Space jump/fly · Click break · Right-click place · E eat · Esc pause</p></div></div>
 <script>
-const canvas=document.getElementById('game');
-const ctx=canvas.getContext('2d');
-canvas.width=innerWidth; canvas.height=innerHeight;
-
-const MAP_W=32, MAP_H=32, DEPTH=3;
-const EMPTY=0, GRASS=1, STONE=2, ORE=3;
-
-// Generate layered world
-const world = Array.from({length:DEPTH}, (_,z)=>
-  Array.from({length:MAP_H}, (_,y)=>
-    Array.from({length:MAP_W}, (_,x)=>{
-      if(z===0) return Math.random()<0.2?STONE:GRASS;
-      if(z===1) return Math.random()<0.3?ORE:STONE;
-      return STONE;
-    })
-  )
-);
-
-const player={x:MAP_W/2,y:MAP_H/2,z:0,angle:0,fov:Math.PI/3};
-
-// Input
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const menu=document.getElementById('menu'),hud=document.getElementById('hud'),stats=document.getElementById('stats'),inventory=document.getElementById('inventory'),toastEl=document.getElementById('toast'),seedInput=document.getElementById('seed');
+let W=canvas.width=innerWidth,H=canvas.height=innerHeight;
+addEventListener('resize',()=>{W=canvas.width=innerWidth;H=canvas.height=innerHeight});
+const MW=40,MH=40,EMPTY=0,GRASS=1,STONE=2,ORE=3,WOOD=4;
+const colors={1:'#589b43',2:'#858b91',3:'#37cbd0',4:'#98613b'};
+let world=[],player,entities=[],mode='survival',running=false,paused=true,last=performance.now(),seed=0,toastTimer=0;
 const keys=new Set();
-addEventListener('keydown',e=>{
-  keys.add(e.key.toLowerCase());
-  if(e.key==='ArrowDown'&&e.shiftKey) if(player.z<DEPTH-1) player.z++;
-  if(e.key==='ArrowUp'&&e.shiftKey) if(player.z>0) player.z--;
-});
-addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
-
-// Movement
-function update(dt){
-  let dx=0,dy=0;
-  if(keys.has('w')) dy-=1;
-  if(keys.has('s')) dy+=1;
-  if(keys.has('a')) dx-=1;
-  if(keys.has('d')) dx+=1;
-  const nx=player.x+dx*dt*5, ny=player.y+dy*dt*5;
-  if(nx>=0&&ny>=0&&nx<MAP_W&&ny<MAP_H && world[player.z][Math.floor(ny)][Math.floor(nx)]===EMPTY){
-    player.x=nx; player.y=ny;
-  }
+function seededRandom(s){let n=s>>>0;return()=>{n+=0x6D2B79F5;let t=n;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+function hashSeed(s){let h=2166136261;for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0}
+function makeWorld(seedText){seed=seedText?hashSeed(seedText):Math.floor(Math.random()*1e9);const rand=seededRandom(seed);world=Array.from({length:MH},()=>Array(MW).fill(EMPTY));
+ // Solid rim, scattered rock outcrops, ore veins, and tree-like wood clusters.
+ for(let y=0;y<MH;y++)for(let x=0;x<MW;x++)if(x===0||y===0||x===MW-1||y===MH-1)world[y][x]=STONE;
+ for(let i=0;i<95;i++){let cx=2+Math.floor(rand()*(MW-4)),cy=2+Math.floor(rand()*(MH-4)),r=rand()<.22?2:1,t=rand()<.62?STONE:GRASS;for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++)if(rand()>.24&&world[y][x]===EMPTY)world[y][x]=t;}
+ for(let i=0;i<38;i++){let x=2+Math.floor(rand()*(MW-4)),y=2+Math.floor(rand()*(MH-4));if(world[y][x]===STONE)world[y][x]=ORE;}
+ for(let i=0;i<24;i++){let x=2+Math.floor(rand()*(MW-4)),y=2+Math.floor(rand()*(MH-4));if(world[y][x]===EMPTY)world[y][x]=WOOD;}
+ // Ensure a safe clearing at spawn.
+ for(let y=MH/2-2;y<=MH/2+2;y++)for(let x=MW/2-2;x<=MW/2+2;x++)world[y][x]=EMPTY;
+ player={x:MW/2+.5,y:MH/2+.5,angle:0,height:0,vy:0,health:100,hunger:100,blocks:{[GRASS]:12,[STONE]:8,[ORE]:0,[WOOD]:4},selected:GRASS,attack:0};
+ entities=[];for(let i=0;i<12;i++){let x,y,tries=0;do{x=2+rand()*(MW-4);y=2+rand()*(MH-4);tries++}while(world[Math.floor(y)][Math.floor(x)]!==EMPTY&&tries<100);if(tries<100)entities.push({x,y,angle:rand()*Math.PI*2,speed:.45+rand()*.35,health:2,cooldown:rand()*2});}
 }
-
-// Raycasting
-function castRay(rayAngle){
-  const sin=Math.sin(rayAngle), cos=Math.cos(rayAngle);
-  let mapX=Math.floor(player.x), mapY=Math.floor(player.y);
-  const deltaDistX=Math.abs(1/(cos||1e-6)), deltaDistY=Math.abs(1/(sin||1e-6));
-  let stepX,stepY,side,sideDistX,sideDistY;
-  if(cos<0){stepX=-1;sideDistX=(player.x-mapX)*deltaDistX;} else {stepX=1;sideDistX=(mapX+1-player.x)*deltaDistX;}
-  if(sin<0){stepY=-1;sideDistY=(player.y-mapY)*deltaDistY;} else {stepY=1;sideDistY=(mapY+1-player.y)*deltaDistY;}
-  let hit=0,tile=EMPTY;
-  while(!hit && mapX>=0&&mapY>=0&&mapX<MAP_W&&mapY<MAP_H){
-    if(sideDistX<sideDistY){sideDistX+=deltaDistX;mapX+=stepX;side=0;}
-    else {sideDistY+=deltaDistY;mapY+=stepY;side=1;}
-    tile=world[player.z][mapY][mapX];
-    if(tile!==EMPTY) hit=1;
-  }
-  const dist=hit?(side===0?(mapX-player.x+(1-stepX)/2)/cos:(mapY-player.y+(1-stepY)/2)/sin):1e6;
-  return {dist,tile,side};
-}
-
-function render(){
-  ctx.fillStyle='#87ceeb'; ctx.fillRect(0,0,canvas.width,canvas.height/2);
-  ctx.fillStyle='#444'; ctx.fillRect(0,canvas.height/2,canvas.width,canvas.height/2);
-  const numRays=canvas.width;
-  const start=player.angle-player.fov/2;
-  for(let x=0;x<numRays;x++){
-    const rayAngle=start+(x/numRays)*player.fov;
-    const {dist,tile,side}=castRay(rayAngle);
-    if(tile!==EMPTY){
-      const corrected=dist*Math.cos(rayAngle-player.angle);
-      const h=Math.min(canvas.height,canvas.height/corrected);
-      const yTop=canvas.height/2-h/2;
-      ctx.fillStyle=tile===GRASS?'#3b3':tile===STONE?'#888':'#0ff';
-      ctx.fillRect(x,yTop,1,h);
-    }
-  }
-}
-
-// Loop
-let last=performance.now();
-function loop(now){
-  const dt=(now-last)/1000; last=now;
-  update(dt);
-  render();
-  requestAnimationFrame(loop);
-}
-requestAnimationFrame(loop);
+function solid(x,y){const ix=Math.floor(x),iy=Math.floor(y);return ix<0||iy<0||ix>=MW||iy>=MH||world[iy][ix]!==EMPTY}
+function collides(x,y){const r=.19;return solid(x-r,y-r)||solid(x+r,y-r)||solid(x-r,y+r)||solid(x+r,y+r)}
+function movePlayer(dx,dy){if(!collides(player.x+dx,player.y))player.x+=dx;if(!collides(player.x,player.y+dy))player.y+=dy}
+function castRay(a,maxDist=18){const dx=Math.cos(a),dy=Math.sin(a);let mx=Math.floor(player.x),my=Math.floor(player.y),ddx=Math.abs(1/(dx||1e-9)),ddy=Math.abs(1/(dy||1e-9)),sx,sy,sdx,sdy,side=0;if(dx<0){sx=-1;sdx=(player.x-mx)*ddx}else{sx=1;sdx=(mx+1-player.x)*ddx}if(dy<0){sy=-1;sdy=(player.y-my)*ddy}else{sy=1;sdy=(my+1-player.y)*ddy}let dist=0;while(dist<maxDist){if(sdx<sdy){dist=sdx;sdx+=ddx;mx+=sx;side=0}else{dist=sdy;sdy+=ddy;my+=sy;side=1}if(mx<0||my<0||mx>=MW||my>=MH)return{dist:Math.min(dist,maxDist),tile:STONE,x:mx,y:my,side};let tile=world[my][mx];if(tile!==EMPTY)return{dist:Math.max(.01,dist),tile,x:mx,y:my,side}}return{dist:maxDist,tile:EMPTY,x:mx,y:my,side}}
+function update(dt){if(!running||paused)return;dt=Math.min(dt,.05);let turn=(keys.has('arrowright')?1:0)-(keys.has('arrowleft')?1:0);player.angle+=turn*2.2*dt;let f=(keys.has('w')?1:0)-(keys.has('s')?1:0),s=(keys.has('d')?1:0)-(keys.has('a')?1:0),speed=mode==='creative'?5.2:3.3;let len=Math.hypot(f,s)||1;movePlayer((Math.cos(player.angle)*f-Math.sin(player.angle)*s)/len*speed*dt,(Math.sin(player.angle)*f+Math.cos(player.angle)*s)/len*speed*dt);
+ if(mode==='creative'){if(keys.has(' '))player.height=Math.min(2.4,player.height+3*dt);if(keys.has('shift'))player.height=Math.max(-.5,player.height-3*dt)}else{player.vy-=9.8*dt;player.height+=player.vy*dt;if(player.height<0){player.height=0;player.vy=0}}
+ if(player.attack>0)player.attack-=dt;
+ if(mode==='survival'){player.hunger=Math.max(0,player.hunger-dt*.42);if(player.hunger<=0)player.health-=dt*2.2;else if(player.hunger>75&&player.health<100)player.health=Math.min(100,player.health+dt*.35);if(player.health<=0){player.health=0;showToast('You were knocked out! Press Esc to return to the menu.');paused=true}}
+ updateEntities(dt);updateHud();}
+function updateEntities(dt){for(const e of entities){e.cooldown-=dt;let dx=player.x-e.x,dy=player.y-e.y,d=Math.hypot(dx,dy);if(mode==='survival'&&d<6){e.angle=Math.atan2(dy,dx);if(d<.75&&e.cooldown<=0){player.health-=7;e.cooldown=1.1;showToast('A slime bumped you!')}}else if(Math.random()<dt*.8)e.angle+=(Math.random()-.5)*2;let nx=e.x+Math.cos(e.angle)*e.speed*dt,ny=e.y+Math.sin(e.angle)*e.speed*dt;if(!solid(nx,ny)){e.x=nx;e.y=ny}else e.angle+=Math.PI*(.5+Math.random())}}
+function render(){ctx.fillStyle='#82c9ea';ctx.fillRect(0,0,W,H/2);ctx.fillStyle='#706b52';ctx.fillRect(0,H/2,W,H/2);let horizon=H/2-player.height*H*.19;ctx.fillStyle='#82c9ea';ctx.fillRect(0,0,W,horizon);ctx.fillStyle='#706b52';ctx.fillRect(0,horizon,W,H-horizon);const rays=Math.min(W,900),strip=W/rays,depth=new Float32Array(rays);for(let i=0;i<rays;i++){let a=player.angle-Math.PI/3+(i/rays)*Math.PI*2/3,r=castRay(a);let d=r.dist*Math.cos(a-player.angle);depth[i]=d;if(r.tile){let h=Math.min(H*2,H/(d||.01)),y=horizon-h/2,shade=Math.max(.35,1-d/17)*(r.side===1?.78:1);let c=colors[r.tile]||'#888';ctx.fillStyle=shadeColor(c,shade);ctx.fillRect(i*strip,y,strip+1,h);ctx.fillStyle='#ffffff18';ctx.fillRect(i*strip,y,strip+1,Math.max(1,h*.025));}}
+ // Billboard slimes; sort far-to-near and respect wall depth.
+ for(const e of [...entities].sort((a,b)=>distance(b)-distance(a))){let dx=e.x-player.x,dy=e.y-player.y,d=Math.hypot(dx,dy),rel=Math.atan2(dy,dx)-player.angle;while(rel>Math.PI)rel-=Math.PI*2;while(rel< -Math.PI)rel+=Math.PI*2;if(Math.abs(rel)>Math.PI/3||d<.2)continue;let sx=(.5+rel/(Math.PI*2/3))*W,ri=Math.floor(sx/strip);if(ri<0||ri>=rays||d>depth[ri]+.3)continue;let size=Math.min(H*.7,H/d*.62),y=horizon+H*.08-size*.52;ctx.fillStyle='#296839';ctx.beginPath();ctx.ellipse(sx,y+size*.7,size*.32,size*.28,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#8de26b';ctx.beginPath();ctx.ellipse(sx,y+size*.56,size*.34,size*.27,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#17321e';ctx.fillRect(sx-size*.13,y+size*.5,size*.055,size*.06);ctx.fillRect(sx+size*.08,y+size*.5,size*.055,size*.06);}
+ if(running&&!paused){ctx.fillStyle='#fff9';ctx.fillRect(W/2-1,H/2-8,2,16);ctx.fillRect(W/2-8,H/2-1,16,2)}}
+function distance(e){return Math.hypot(e.x-player.x,e.y-player.y)}
+function shadeColor(hex,f){let n=parseInt(hex.slice(1),16),r=Math.floor((n>>16)*f),g=Math.floor(((n>>8)&255)*f),b=Math.floor((n&255)*f);return`rgb(${r},${g},${b})`}
+function updateHud(){if(!player)return;const bar=(v,c)=>`<span class="bar"><i style="width:${v}%;background:${c}"></i></span>`;stats.innerHTML=`<b>${mode==='survival'?'SURVIVAL':'CREATIVE'}</b> · Seed ${seed}<br>${mode==='survival'?`❤ ${Math.ceil(player.health)} ${bar(player.health,'#e35e57')} &nbsp; Hunger ${Math.ceil(player.hunger)} ${bar(player.hunger,'#edb94e')}`:'No limits — build away!'}`;inventory.innerHTML=`Selected: ${tileName(player.selected)} ${mode==='creative'?'∞':`×${player.blocks[player.selected]||0}`} &nbsp; <span style="color:#b9c9c4">1 grass · 2 stone · 3 ore · 4 wood</span>`}
+function tileName(t){return({1:'Grass',2:'Stone',3:'Ore',4:'Wood'})[t]||'Block'}
+function showToast(t){toastEl.textContent=t;toastEl.style.opacity=1;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastEl.style.opacity=0,1700)}
+function interact(place){if(!running||paused)return;const r=castRay(player.angle,4);if(!place){if(!r.tile||r.dist>3.7)return showToast('No block in reach.');world[r.y][r.x]=EMPTY;if(mode==='survival'){player.blocks[r.tile]=(player.blocks[r.tile]||0)+1;showToast(`${tileName(r.tile)} collected.`)}return}
+ let tx=r.x,ty=r.y;if(r.tile){const dx=Math.cos(player.angle),dy=Math.sin(player.angle);if(r.side===0)tx-=dx>0?1:-1;else ty-=dy>0?1:-1;}else{tx=Math.floor(player.x+Math.cos(player.angle)*2);ty=Math.floor(player.y+Math.sin(player.angle)*2)}if(tx<1||ty<1||tx>=MW-1||ty>=MH-1||world[ty][tx]!==EMPTY)return showToast('There is no room to place a block.');if(Math.hypot(tx+.5-player.x,ty+.5-player.y)<.8)return showToast('Too close to place a block.');let type=player.selected;if(mode==='survival'&&!(player.blocks[type]>0))return showToast('You need to collect that block first.');world[ty][tx]=type;if(mode==='survival')player.blocks[type]--;}
+canvas.addEventListener('mousedown',e=>{if(e.button===0)interact(false);if(e.button===2)interact(true)});canvas.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('keydown',e=>{let k=e.key.toLowerCase();keys.add(k);if([' ','arrowleft','arrowright'].includes(k))e.preventDefault();if(k===' '&&mode==='survival'&&player&&player.height===0)player.vy=4.5;if(k==='escape'&&running){paused=!paused;menu.classList.toggle('hidden',!paused);hud.classList.toggle('hidden',paused)}if(['1','2','3','4'].includes(k)&&player){player.selected=Number(k);updateHud()}if(k==='e'&&mode==='survival'&&player){if(player.hunger>=98)showToast('You are not hungry.');else{player.hunger=Math.min(100,player.hunger+28);showToast('You ate a snack.')}}});addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+function startGame(m){mode=m;makeWorld(seedInput.value.trim());running=true;paused=false;menu.classList.add('hidden');hud.classList.remove('hidden');updateHud();showToast(`World ${seed} generated — have fun!`)}
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>startGame(b.dataset.mode)));
+function loop(now){let dt=(now-last)/1000;last=now;update(dt);render();requestAnimationFrame(loop)}requestAnimationFrame(loop);
 </script>
 </body>
 </html>
